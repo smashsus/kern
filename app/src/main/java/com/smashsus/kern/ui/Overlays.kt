@@ -102,7 +102,7 @@ fun OpenWithSheet(
 ) {
     val p = LocalPalette.current
     Box(
-        Modifier.fillMaxSize().background(p.scrim).tap(onDismiss),
+        Modifier.fillMaxSize().background(p.scrim).tap { onDismiss() },
         contentAlignment = if (compact) Alignment.BottomCenter else Alignment.Center,
     ) {
         Column(

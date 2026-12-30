@@ -151,7 +151,7 @@ fun KText(
 }
 
 @Composable
-fun Modifier.tap(onClick: () -> Unit, enabled: Boolean = true): Modifier {
+fun Modifier.tap(enabled: Boolean = true, onClick: () -> Unit): Modifier {
     val interaction = remember { MutableInteractionSource() }
     return this.clickable(
         interactionSource = interaction,
