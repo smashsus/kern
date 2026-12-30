@@ -39,13 +39,14 @@ sealed interface ImportOutcome {
 }
 
 /**
- * The mediator's file store. Bytes are split into fixed 256 KiB chunks, each chunk is
- * hashed by the VM's hash program, stored once (deflated when smaller), and indexed by
- * that hash. Duplicate chunks and duplicate files cost zero extra bytes.
+ * The mediator's file store. Bytes are split into fixed 256 KiB chunks. Each chunk is
+ * hashed by the VM's HASH program, packed by the VM's PACK program through kern's own
+ * codec, stored once, and indexed by that hash. Duplicate chunks and duplicate files
+ * cost zero extra bytes; unpacking a chunk runs the VM's UNPACK program.
  */
 class KernStore(private val root: File, val vm: KernVm = KernVm()) {
-    val chunkStore = ChunkStore(File(root, "chunks"))
     private val mediator = Mediator(vm)
+    val chunkStore = ChunkStore(File(root, "chunks"), mediator)
     private val indexFile = File(root, "index.kern")
     private val setDir = File(root, "chunksets").apply { mkdirs() }
     private val files = ArrayList<KernFile>()

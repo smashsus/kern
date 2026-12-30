@@ -133,4 +133,55 @@ class KernVmTest {
             assertTrue(vm.gasUsed >= KernVm.MAX_STEPS)
         }
     }
+
+    @Test
+    fun packAndUnpackProgramsOperateInsideVmMemory() {
+        val vm = KernVm()
+        val raw = "kernel bytes repeat inside the vm. ".repeat(1500).toByteArray()
+        vm.writeBytes(MediatorPrograms.IN_ADDR, raw)
+        vm.writeInt(MediatorPrograms.PTR_ADDR, MediatorPrograms.IN_ADDR)
+        vm.writeInt(MediatorPrograms.LEN_ADDR, raw.size)
+        vm.writeInt(MediatorPrograms.DST_ADDR, MediatorPrograms.PACK_ADDR)
+        vm.execute(MediatorPrograms.packProgram())
+        val packedLen = vm.readInt(MediatorPrograms.RESULT_ADDR)
+        assertTrue("expected packed size in 1..${raw.size - 1}, got $packedLen", packedLen in 1 until raw.size)
+
+        vm.writeInt(MediatorPrograms.PTR_ADDR, MediatorPrograms.PACK_ADDR)
+        vm.writeInt(MediatorPrograms.LEN_ADDR, packedLen)
+        vm.writeInt(MediatorPrograms.DST_ADDR, MediatorPrograms.IN_ADDR)
+        vm.writeInt(MediatorPrograms.RAW_LEN_ADDR, raw.size)
+        vm.execute(MediatorPrograms.unpackProgram())
+        assertEquals(raw.size, vm.readInt(MediatorPrograms.RESULT_ADDR))
+        assertArrayEquals(raw, vm.readBytes(MediatorPrograms.IN_ADDR, raw.size))
+    }
+
+    @Test
+    fun packProgramLeavesMinusOneWhenInputIsIncompressible() {
+        val vm = KernVm()
+        val raw = ByteArray(2048).also { java.util.Random(7).nextBytes(it) }
+        vm.writeBytes(MediatorPrograms.IN_ADDR, raw)
+        vm.writeInt(MediatorPrograms.PTR_ADDR, MediatorPrograms.IN_ADDR)
+        vm.writeInt(MediatorPrograms.LEN_ADDR, raw.size)
+        vm.writeInt(MediatorPrograms.DST_ADDR, MediatorPrograms.PACK_ADDR)
+        vm.execute(MediatorPrograms.packProgram())
+        assertEquals(-1, vm.readInt(MediatorPrograms.RESULT_ADDR))
+    }
+
+    @Test
+    fun packProgramRejectsOutOfBoundsSource() {
+        val vm = KernVm()
+        val program = Assembler()
+            .push(vm.limitBytes - 8)
+            .push(16)
+            .push(0)
+            .pack()
+            .halt()
+            .build()
+        try {
+            vm.execute(program)
+            fail("expected out-of-bounds PACK to throw")
+        } catch (expected: KernVmException) {
+            // expected
+        }
+    }
 }

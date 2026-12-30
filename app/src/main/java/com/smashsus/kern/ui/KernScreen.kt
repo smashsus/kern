@@ -214,11 +214,13 @@ private fun TopBar(
 ) {
     val p = LocalPalette.current
     val ledger = state.ledger
+    val pct = if (ledger.rawBytes > 0L) ledger.savedBytes * 100L / ledger.rawBytes else 0L
+    val filesLabel = if (state.files.size == 1) "1 file" else "${state.files.size} files"
     val text = when {
         state.files.isEmpty() -> "empty kernel"
-        compact -> "${state.files.size} files · ${FileKinds.formatBytes(ledger.savedBytes)} saved"
-        else -> "${state.files.size} files · ${FileKinds.formatBytes(ledger.rawBytes)} in · " +
-            "${FileKinds.formatBytes(ledger.keptBytes)} kept · ${FileKinds.formatBytes(ledger.savedBytes)} saved"
+        compact -> "$filesLabel · $pct% saved · ${FileKinds.formatBytes(ledger.savedBytes)}"
+        else -> "$filesLabel · ${FileKinds.formatBytes(ledger.rawBytes)} in · " +
+            "${FileKinds.formatBytes(ledger.keptBytes)} kept · ${FileKinds.formatBytes(ledger.savedBytes)} saved ($pct%)"
     }
     Column(Modifier.fillMaxWidth().background(p.paper)) {
         Row(
@@ -280,7 +282,7 @@ private fun EmptyState(compact: Boolean, onImport: () -> Unit, modifier: Modifie
                 KText(
                     "kern is the mediator between you and your bytes. every file lands in a 1 GB " +
                         "sandboxed vm, split into content-addressed chunks: duplicates collapse, " +
-                        "slack deflates, nothing leaves the device.",
+                        "the kernel codec packs the rest, nothing leaves the device.",
                     p.ink.copy(alpha = 0.78f),
                     size = 16.sp,
                     lineHeight = 23.sp,

@@ -21,6 +21,8 @@ object Op {
     const val JZ = 0x21
     const val JNZ = 0x22
     const val HASH = 0x30
+    const val PACK = 0x31
+    const val UNPACK = 0x32
     const val HALT = 0xFF
 }
 
@@ -38,7 +40,9 @@ object Hex {
 
 /**
  * Stack machine with a paged, sandboxed linear memory capped at 1 GiB by default.
- * The mediator programs (chunk hashing, ledger accounting) execute as bytecode on this VM.
+ * The mediator programs (chunk hashing, packing, unpacking, ledger accounting) execute on this VM.
+ * HASH, PACK and UNPACK are kernel operations over VM memory: chunk digest, kern codec encode,
+ * and kern codec decode respectively. Everything else is plain bytecode.
  */
 class KernVm(val memoryLimitBytes: Int = DEFAULT_MEMORY_LIMIT) {
     companion object {
@@ -225,6 +229,36 @@ class KernVm(val memoryLimitBytes: Int = DEFAULT_MEMORY_LIMIT) {
                     val ptr = pop()
                     sha256(ptr, len, dst)
                 }
+                Op.PACK -> {
+                    val dst = pop()
+                    val len = pop()
+                    val src = pop()
+                    checkRange(src.toLong(), len.toLong())
+                    val packed = KernCodec.encode(readBytes(src, len))
+                    if (packed == null) {
+                        push(-1)
+                    } else {
+                        checkRange(dst.toLong(), packed.size.toLong())
+                        writeBytes(dst, packed)
+                        push(packed.size)
+                    }
+                }
+                Op.UNPACK -> {
+                    val rawLen = pop()
+                    val dst = pop()
+                    val len = pop()
+                    val src = pop()
+                    checkRange(rawLen.toLong(), 0)
+                    checkRange(src.toLong(), len.toLong())
+                    checkRange(dst.toLong(), rawLen.toLong())
+                    if (rawLen == 0) {
+                        push(0)
+                    } else {
+                        val raw = KernCodec.decode(readBytes(src, len), rawLen)
+                        writeBytes(dst, raw)
+                        push(rawLen)
+                    }
+                }
                 Op.HALT -> return if (sp > 0) stack[sp - 1] else 0
                 else -> throw KernVmException("unknown opcode 0x${op.toString(16)} at ${pc - 1}")
             }
@@ -348,6 +382,18 @@ class Assembler {
     /** pops dst, len, ptr; writes sha256(mem[ptr..ptr+len]) to mem[dst..dst+32] */
     fun hash(): Assembler {
         emit(Op.HASH)
+        return this
+    }
+
+    /** pops dst, len, ptr; packs mem[ptr..ptr+len] into mem[dst..]; pushes packed size or -1 */
+    fun pack(): Assembler {
+        emit(Op.PACK)
+        return this
+    }
+
+    /** pops rawLen, dst, len, src; unpacks mem[src..src+len] into mem[dst..dst+rawLen]; pushes rawLen */
+    fun unpack(): Assembler {
+        emit(Op.UNPACK)
         return this
     }
 

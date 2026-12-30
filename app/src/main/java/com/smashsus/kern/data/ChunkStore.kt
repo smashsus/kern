@@ -1,19 +1,25 @@
 package com.smashsus.kern.data
 
+import com.smashsus.kern.core.ChunkCodec
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
-import java.util.zip.Deflater
 import java.util.zip.Inflater
 
 /**
  * Content-addressed chunk store on disk. Each chunk file is
- * [flag:1][rawSize:4 big-endian][payload]. Payload is deflate-compressed when that is smaller.
+ * [flag:1][rawSize:4 big-endian][payload].
+ *
+ * FLAG_KERN means the payload is a stream from kern's own codec (the VM PACK/UNPACK
+ * kernel operations); FLAG_RAW means the chunk was kept verbatim because packing did
+ * not make it smaller. LEGACY_DEFLATE (flag 1) is read-only compatibility for chunks
+ * written by v0.1.0; new chunks are never written with it.
  */
-class ChunkStore(private val dir: File) {
+class ChunkStore(private val dir: File, private val codec: ChunkCodec) {
     companion object {
         const val FLAG_RAW = 0
-        const val FLAG_DEFLATE = 1
+        const val LEGACY_DEFLATE = 1
+        const val FLAG_KERN = 2
         const val HEADER_SIZE = 5
 
         fun intToBytes(v: Int): ByteArray = byteArrayOf(
@@ -72,10 +78,10 @@ class ChunkStore(private val dir: File) {
             return PutResult(f.length().toInt(), true, encoding)
         }
 
-        val deflated = deflate(data)
-        val useDeflate = deflated.size < data.size
-        val payload = if (useDeflate) deflated else data
-        val flag = if (useDeflate) FLAG_DEFLATE else FLAG_RAW
+        val packed = codec.pack(data)
+        val useKern = packed != null && packed.size < data.size
+        val payload = if (useKern) packed else data
+        val flag = if (useKern) FLAG_KERN else FLAG_RAW
 
         f.parentFile?.mkdirs()
         val tmp = File(f.parentFile, "$hash.tmp")
@@ -98,46 +104,25 @@ class ChunkStore(private val dir: File) {
         if (raw.size < HEADER_SIZE) throw IOException("corrupt chunk $hash")
         val flag = raw[0].toInt() and 0xFF
         val rawSize = bytesToInt(raw, 1)
+        if (rawSize < 0) throw IOException("corrupt chunk $hash: negative raw size")
         val payload = raw.copyOfRange(HEADER_SIZE, raw.size)
         return when (flag) {
             FLAG_RAW -> {
                 if (payload.size != rawSize) throw IOException("corrupt raw chunk $hash")
                 payload
             }
-            FLAG_DEFLATE -> inflate(payload, rawSize)
+            FLAG_KERN -> {
+                val decoded = codec.unpack(payload, rawSize)
+                if (decoded.size != rawSize) throw IOException("kern chunk $hash decoded to ${decoded.size}, expected $rawSize")
+                decoded
+            }
+            LEGACY_DEFLATE -> legacyInflate(payload, rawSize, hash)
             else -> throw IOException("unknown chunk encoding $flag")
         }
     }
 
-    fun delete(hash: String): Boolean = fileFor(hash).delete()
-
-    fun totalStoredBytes(): Long {
-        if (!dir.isDirectory) return 0
-        var total = 0L
-        dir.walkTopDown().forEach { f ->
-            if (f.isFile && f.name.length == 64) total += f.length()
-        }
-        return total
-    }
-
-    private fun deflate(data: ByteArray): ByteArray {
-        val deflater = Deflater(Deflater.DEFAULT_COMPRESSION)
-        try {
-            deflater.setInput(data)
-            deflater.finish()
-            val out = ByteArrayOutputStream(data.size / 2 + 64)
-            val buf = ByteArray(16 * 1024)
-            while (!deflater.finished()) {
-                val n = deflater.deflate(buf)
-                if (n > 0) out.write(buf, 0, n) else if (deflater.needsInput()) break
-            }
-            return out.toByteArray()
-        } finally {
-            deflater.end()
-        }
-    }
-
-    private fun inflate(payload: ByteArray, rawSize: Int): ByteArray {
+    /** v0.1.0 chunks were deflated; keep them readable across an in-place app update. */
+    private fun legacyInflate(payload: ByteArray, rawSize: Int, hash: String): ByteArray {
         val inflater = Inflater()
         try {
             inflater.setInput(payload)
@@ -151,10 +136,23 @@ class ChunkStore(private val dir: File) {
                     off += n
                 }
             }
-            if (off != rawSize) throw IOException("inflated chunk size mismatch: $off != $rawSize")
+            if (off != rawSize) throw IOException("inflated legacy chunk $hash size mismatch: $off != $rawSize")
             return out
+        } catch (e: java.util.zip.DataFormatException) {
+            throw IOException("corrupt legacy chunk $hash: ${e.message}")
         } finally {
             inflater.end()
         }
+    }
+
+    fun delete(hash: String): Boolean = fileFor(hash).delete()
+
+    fun totalStoredBytes(): Long {
+        if (!dir.isDirectory) return 0
+        var total = 0L
+        dir.walkTopDown().forEach { f ->
+            if (f.isFile && f.name.length == 64) total += f.length()
+        }
+        return total
     }
 }

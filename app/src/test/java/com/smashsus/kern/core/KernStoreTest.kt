@@ -56,8 +56,17 @@ class KernStoreTest {
         assertEquals(bytes.size.toLong(), ledger.rawBytes)
         assertEquals(2, ledger.uniqueChunks)
         assertEquals(2, ledger.chunkCount)
-        assertTrue("deflate must shrink repeated text: kept=${ledger.keptBytes}", ledger.keptBytes < bytes.size / 4)
+        assertTrue("kern codec must shrink repeated text: kept=${ledger.keptBytes}", ledger.keptBytes < bytes.size / 4)
         assertEquals(ledger.rawBytes - ledger.keptBytes, ledger.savedBytes)
+        assertTrue(
+            "expected at least 60% saved, got ${ledger.savedBytes}/${ledger.rawBytes}",
+            ledger.savedBytes * 100 >= ledger.rawBytes * 60,
+        )
+
+        val firstMeta = store.chunkStore.meta(store.chunkHashes(file.id).first())
+        assertNotNull(firstMeta)
+        assertEquals(ChunkStore.FLAG_KERN, firstMeta!!.encoding)
+        assertTrue(firstMeta.storedSize < firstMeta.rawSize)
 
         assertArrayEquals(bytes, store.readRange(file.id, bytes.size + 10))
     }
@@ -204,6 +213,36 @@ class KernStoreTest {
         assertTrue(outcome is ImportOutcome.Cancelled)
         assertEquals(0, store.snapshot().size)
         assertEquals(0L, store.chunkStore.totalStoredBytes())
+    }
+
+    @Test
+    fun legacyDeflatedChunksRemainReadable() {
+        val store = KernStore(tempRoot())
+        val bytes = "legacy v0.1.0 chunk ".repeat(5000).toByteArray()
+        val hash = sha256(bytes)
+        val deflater = java.util.zip.Deflater()
+        val deflated = ByteArrayOutputStream().also { out ->
+            deflater.setInput(bytes)
+            deflater.finish()
+            val buf = ByteArray(4096)
+            while (!deflater.finished()) {
+                val n = deflater.deflate(buf)
+                if (n > 0) out.write(buf, 0, n)
+            }
+            deflater.end()
+        }.toByteArray()
+
+        val f = store.chunkStore.fileFor(hash)
+        f.parentFile.mkdirs()
+        f.outputStream().use { out ->
+            out.write(ChunkStore.LEGACY_DEFLATE)
+            out.write(ChunkStore.intToBytes(bytes.size))
+            out.write(deflated)
+        }
+        val meta = store.chunkStore.meta(hash)
+        assertNotNull(meta)
+        assertEquals(ChunkStore.LEGACY_DEFLATE, meta!!.encoding)
+        assertArrayEquals(bytes, store.chunkStore.get(hash))
     }
 
     @Test

@@ -134,8 +134,10 @@ jobs:
 
           **Notes**
           - Files are split into 256 KiB chunks, hashed by bytecode running on a 1 GB paged VM, and stored once.
-          - Chunk and ledger accounting run as VM programs; duplicate chunks and deflate compression are measured in the top-bar ledger.
+          - Chunks are packed by kern's own LZ77 + range-coder codec, executed by the VM's PACK/UNPACK kernel opcodes over VM memory. No platform compression library is used.
+          - Dedup, packing and ledger accounting are measured in the top-bar ledger; the ledger program itself is VM bytecode.
           - The UI is monochrome: ink, paper and grey only. Nothing leaves the device.
+          - 60%+ savings is expected on compressible text, code, logs and structured data; already-compressed or random files can only be deduplicated and are stored as-is when packing cannot shrink them.
           EOF
           gh release create "$TAG" out/*.apk out/SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" \
