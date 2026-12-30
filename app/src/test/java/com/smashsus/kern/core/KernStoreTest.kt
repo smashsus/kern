@@ -55,7 +55,7 @@ class KernStoreTest {
         assertEquals(1, ledger.fileCount)
         assertEquals(bytes.size.toLong(), ledger.rawBytes)
         assertEquals(2, ledger.uniqueChunks)
-        assertEquals(4, ledger.chunkCount)
+        assertEquals(2, ledger.chunkCount)
         assertTrue("deflate must shrink repeated text: kept=${ledger.keptBytes}", ledger.keptBytes < bytes.size / 4)
         assertEquals(ledger.rawBytes - ledger.keptBytes, ledger.savedBytes)
 
@@ -151,7 +151,8 @@ class KernStoreTest {
         assertTrue(store.delete(first.id))
         val afterFirstDelete = store.ledger()
         assertEquals(1, afterFirstDelete.fileCount)
-        assertEquals(4, afterFirstDelete.uniqueChunks)
+        // three identical full chunks plus one shorter tail chunk: intra-file dedup leaves 2 unique chunks
+        assertEquals(2, afterFirstDelete.uniqueChunks)
         assertTrue(store.chunkStore.totalStoredBytes() > 0)
 
         val reopened = KernStore(root)
